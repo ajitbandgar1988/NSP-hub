@@ -32,7 +32,7 @@ function dmKey(a, b) { return `dm:${[a, b].sort().join("|")}`; }
 
 const emptyTeacherData = () => ({ classes: [], tasks: [] });
 
-export default function CampusHub() {
+export default function NSPHub() {
   const [booting, setBooting] = useState(true);
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null); // { id, name, department }
@@ -308,7 +308,7 @@ function AuthScreen() {
       <SLStyles />
       <div className="sl-login-card">
         <div className="sl-login-mark"><Hash size={20} /></div>
-        <h1 className="sl-login-title">Campus Hub</h1>
+        <h1 className="sl-login-title">NSP Hub</h1>
         <p className="sl-login-sub">Chat with colleagues across the college, plus your classes, attendance, grades and tasks in one place.</p>
 
         <div className="sl-auth-tabs">
@@ -372,7 +372,7 @@ function Sidebar({ profile, channels, directory, view, setView, onLogout, lastOp
     <nav className="sl-sidebar">
       <div className="sl-workspace-head">
         <div className="sl-workspace-row">
-          <div className="sl-workspace-name"><Hash size={16} /> Campus Hub</div>
+          <div className="sl-workspace-name"><Hash size={16} /> NSP Hub</div>
           <button className="sl-gear-btn" onClick={onOpenSettings} aria-label="Settings"><Settings size={15} /></button>
         </div>
         <div className="sl-user-chip">
