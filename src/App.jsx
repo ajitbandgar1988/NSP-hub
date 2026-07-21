@@ -2,13 +2,14 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import {
   Hash, Send, Plus, X, Trash2, Users, Clock, MapPin, ChevronDown,
   LayoutDashboard, BookOpen, ClipboardCheck, GraduationCap, CalendarDays,
-  ListTodo, LogOut, AlertCircle, Check, MessageSquare, Mail, Settings, Pencil, Save, UserPlus, Copy, Download
+  ListTodo, LogOut, AlertCircle, Check, MessageSquare, Settings, Pencil, Save, UserPlus, Download
 } from "lucide-react";
 import { supabase } from "./lib/supabaseClient";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAY_FULL = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
 const DEPARTMENTS = ["Information Technology", "Computer Engineering", "Mechanical Engineering", "Civil Engineering", "Electronics & Telecommunication Engineering", "General Science"];
+const YEARS = ["First Year", "Second Year", "Third Year", "Final Year"];
 const ATT_STATES = ["unmarked", "present", "absent", "late"];
 const ATT_COLOR = { unmarked: "#8A8599", present: "#3D8F6F", absent: "#C0564F", late: "#D4993A" };
 const ATT_LABEL = { unmarked: "—", present: "Present", absent: "Absent", late: "Late" };
@@ -253,30 +254,17 @@ export default function NSPHub() {
 }
 
 function AuthScreen() {
-  const [mode, setMode] = useState("signin"); // signin | signup
-  const [name, setName] = useState("");
-  const [department, setDepartment] = useState(DEPARTMENTS[0]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [checkEmail, setCheckEmail] = useState(false);
   const [resetSent, setResetSent] = useState(false);
 
   async function submit(e) {
     e.preventDefault();
     setError(""); setBusy(true);
-    if (mode === "signup") {
-      const { data, error } = await supabase.auth.signUp({
-        email: email.trim(), password,
-        options: { data: { name: name.trim(), department } },
-      });
-      if (error) setError(error.message);
-      else if (!data.session) setCheckEmail(true);
-    } else {
-      const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (error) setError(error.message);
-    }
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (error) setError(error.message);
     setBusy(false);
   }
 
@@ -289,20 +277,6 @@ function AuthScreen() {
     else setResetSent(true);
   }
 
-  if (checkEmail) {
-    return (
-      <div className="sl-app sl-login-wrap">
-        <SLStyles />
-        <div className="sl-login-card">
-          <div className="sl-login-mark"><Mail size={20} /></div>
-          <h1 className="sl-login-title">Check your inbox</h1>
-          <p className="sl-login-sub">We sent a confirmation link to <strong>{email}</strong>. Click it, then come back here and sign in.</p>
-          <button className="sl-btn sl-btn-primary" onClick={() => { setCheckEmail(false); setMode("signin"); }}>Back to sign in</button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="sl-app sl-login-wrap">
       <SLStyles />
@@ -311,24 +285,7 @@ function AuthScreen() {
         <h1 className="sl-login-title">NSP Hub</h1>
         <p className="sl-login-sub">Chat with colleagues across the college, plus your classes, attendance, grades and tasks in one place.</p>
 
-        <div className="sl-auth-tabs">
-          <button className={`sl-auth-tab ${mode === "signin" ? "sl-auth-tab-active" : ""}`} onClick={() => setMode("signin")} type="button">Sign in</button>
-          <button className={`sl-auth-tab ${mode === "signup" ? "sl-auth-tab-active" : ""}`} onClick={() => setMode("signup")} type="button">Create account</button>
-        </div>
-
         <form onSubmit={submit} className="sl-login-form">
-          {mode === "signup" && (
-            <>
-              <label className="sl-field"><span>Your name</span>
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Dr. Meera Nair" required />
-              </label>
-              <label className="sl-field"><span>Department</span>
-                <select value={department} onChange={(e) => setDepartment(e.target.value)}>
-                  {DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
-              </label>
-            </>
-          )}
           <label className="sl-field"><span>College email</span>
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@yourcollege.edu" required />
           </label>
@@ -338,13 +295,12 @@ function AuthScreen() {
           {error && <div className="sl-auth-error"><AlertCircle size={13} /> {error}</div>}
           {resetSent && <div className="sl-auth-success"><Check size={13} /> Check your email for a password reset link.</div>}
           <button type="submit" className="sl-btn sl-btn-primary" disabled={busy}>
-            {busy ? "Please wait…" : mode === "signup" ? "Create account" : "Sign in"}
+            {busy ? "Please wait…" : "Sign in"}
           </button>
-          {mode === "signin" && (
-            <button type="button" className="sl-forgot-link" onClick={sendReset} disabled={busy}>Forgot password?</button>
-          )}
+          <button type="button" className="sl-forgot-link" onClick={sendReset} disabled={busy}>Forgot password?</button>
+
         </form>
-        <p className="sl-login-note">Channels and messages are visible to signed-in staff.</p>
+        <p className="sl-login-note">Accounts are created by your admin — if you don't have login details yet, contact them.</p>
       </div>
     </div>
   );
@@ -746,7 +702,7 @@ function Overview({ profile, data, setView }) {
               <div className="fr-row" key={c.id}>
                 <div className="fr-row-time"><Clock size={13} /> {c.time}</div>
                 <div className="fr-row-main">
-                  <div className="fr-row-title">{c.name} <span className="fr-tag">{c.code}</span></div>
+                  <div className="fr-row-title">{c.name} <span className="fr-tag">{c.code}</span>{c.year && <span className="fr-tag">{c.year}</span>}</div>
                   <div className="fr-row-sub"><MapPin size={12} /> {c.room || "Room TBD"} · {c.students.length} students</div>
                 </div>
               </div>
@@ -771,20 +727,44 @@ function Overview({ profile, data, setView }) {
 }
 
 function ClassesView({ data, persist }) {
-  const [form, setForm] = useState({ name: "", code: "", room: "", time: "09:00", days: [] });
+  const [form, setForm] = useState({ name: "", code: "", year: YEARS[0], room: "", time: "09:00", days: [] });
   const [studentDraft, setStudentDraft] = useState({});
   const [expanded, setExpanded] = useState(null);
   const [bulkOpen, setBulkOpen] = useState({});
   const [bulkText, setBulkText] = useState({});
+  const [editingId, setEditingId] = useState(null);
+  const [editForm, setEditForm] = useState(null);
 
   function toggleDay(d) { setForm((f) => ({ ...f, days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d] })); }
+  function toggleEditDay(d) { setEditForm((f) => ({ ...f, days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d] })); }
+
+  function startEdit(c) {
+    setEditingId(c.id);
+    setEditForm({ name: c.name, code: c.code === "—" ? "" : c.code, year: c.year || YEARS[0], room: c.room || "", time: c.time, days: c.days });
+    setExpanded(c.id);
+  }
+  function cancelEdit() { setEditingId(null); setEditForm(null); }
+  function saveEdit(classId) {
+    if (!editForm.name.trim() || editForm.days.length === 0) return;
+    const nextClasses = data.classes.map((c) => c.id === classId ? {
+      ...c,
+      name: editForm.name.trim(),
+      code: editForm.code.trim() || "—",
+      year: editForm.year,
+      room: editForm.room.trim(),
+      time: editForm.time,
+      days: editForm.days,
+    } : c);
+    persist({ ...data, classes: nextClasses });
+    cancelEdit();
+  }
 
   function addClass(e) {
     e.preventDefault();
     if (!form.name.trim() || form.days.length === 0) return;
-    const newClass = { id: uid(), name: form.name.trim(), code: form.code.trim() || "—", room: form.room.trim(), time: form.time, days: form.days, students: [], attendance: {}, assignments: [] };
+    const newClass = { id: uid(), name: form.name.trim(), code: form.code.trim() || "—", year: form.year, room: form.room.trim(), time: form.time, days: form.days, students: [], attendance: {}, assignments: [] };
     persist({ ...data, classes: [...data.classes, newClass] });
-    setForm({ name: "", code: "", room: "", time: "09:00", days: [] });
+    setForm({ name: "", code: "", year: YEARS[0], room: "", time: "09:00", days: [] });
   }
   function removeClass(id) { persist({ ...data, classes: data.classes.filter((c) => c.id !== id) }); }
   function addStudent(classId) {
@@ -823,6 +803,11 @@ function ClassesView({ data, persist }) {
       <form className="fr-card fr-form-grid" onSubmit={addClass}>
         <label className="fr-field"><span>Class name</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Intro to Algorithms" /></label>
         <label className="fr-field"><span>Code</span><input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="CS201" /></label>
+        <label className="fr-field"><span>Year</span>
+          <select value={form.year} onChange={(e) => setForm({ ...form, year: e.target.value })}>
+            {YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </label>
         <label className="fr-field"><span>Room</span><input value={form.room} onChange={(e) => setForm({ ...form, room: e.target.value })} placeholder="Block B, 214" /></label>
         <label className="fr-field"><span>Time</span><input type="time" value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} /></label>
         <div className="fr-field fr-field-days">
@@ -835,18 +820,43 @@ function ClassesView({ data, persist }) {
         {data.classes.length === 0 && <div className="fr-empty">No classes recorded yet.</div>}
         {data.classes.map((c) => (
           <div className="fr-card" key={c.id}>
+            {editingId === c.id ? (
+              <div className="fr-edit-form">
+                <div className="fr-form-grid">
+                  <label className="fr-field"><span>Class name</span><input value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} /></label>
+                  <label className="fr-field"><span>Code</span><input value={editForm.code} onChange={(e) => setEditForm({ ...editForm, code: e.target.value })} /></label>
+                  <label className="fr-field"><span>Year</span>
+                    <select value={editForm.year} onChange={(e) => setEditForm({ ...editForm, year: e.target.value })}>
+                      {YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
+                    </select>
+                  </label>
+                  <label className="fr-field"><span>Room</span><input value={editForm.room} onChange={(e) => setEditForm({ ...editForm, room: e.target.value })} /></label>
+                  <label className="fr-field"><span>Time</span><input type="time" value={editForm.time} onChange={(e) => setEditForm({ ...editForm, time: e.target.value })} /></label>
+                  <div className="fr-field fr-field-days">
+                    <span>Meets on</span>
+                    <div className="fr-day-picker">{DAYS.map((d) => (<button type="button" key={d} className={`fr-day-pill ${editForm.days.includes(d) ? "fr-day-pill-active" : ""}`} onClick={() => toggleEditDay(d)}>{d}</button>))}</div>
+                  </div>
+                </div>
+                <div className="fr-edit-actions">
+                  <button className="fr-btn fr-btn-primary" onClick={() => saveEdit(c.id)}><Save size={14} /> Save changes</button>
+                  <button className="fr-btn fr-btn-ghost" onClick={cancelEdit}><X size={14} /> Cancel</button>
+                </div>
+              </div>
+            ) : (
             <div className="fr-class-head" onClick={() => setExpanded(expanded === c.id ? null : c.id)}>
               <div>
-                <div className="fr-row-title">{c.name} <span className="fr-tag">{c.code}</span></div>
+                <div className="fr-row-title">{c.name} <span className="fr-tag">{c.code}</span>{c.year && <span className="fr-tag">{c.year}</span>}</div>
                 <div className="fr-row-sub"><Clock size={12} /> {c.time} · {c.days.join(", ")} {c.room && <>· <MapPin size={12} style={{ marginLeft: 4 }} /> {c.room}</>}</div>
               </div>
               <div className="fr-class-head-right">
                 <span className="fr-tag"><Users size={12} /> {c.students.length}</span>
+                <button className="fr-icon-btn" onClick={(e) => { e.stopPropagation(); startEdit(c); }}><Pencil size={14} /></button>
                 <button className="fr-icon-btn" onClick={(e) => { e.stopPropagation(); removeClass(c.id); }}><Trash2 size={14} /></button>
                 <ChevronDown size={16} className={`fr-chevron ${expanded === c.id ? "fr-chevron-open" : ""}`} />
               </div>
             </div>
-            {expanded === c.id && (
+            )}
+            {expanded === c.id && editingId !== c.id && (
               <div className="fr-class-body">
                 <div className="fr-student-add">
                   <input placeholder="Add a student by name" value={studentDraft[c.id] || ""} onChange={(e) => setStudentDraft((d) => ({ ...d, [c.id]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && addStudent(c.id)} />
@@ -908,7 +918,7 @@ function AttendanceView({ data, persist }) {
     <div>
       <SectionHead eyebrow="Roll call" title="Attendance" />
       <div className="fr-toolbar">
-        <label className="fr-field fr-field-inline"><span>Class</span><select value={classId} onChange={(e) => setClassId(e.target.value)}>{data.classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}</select></label>
+        <label className="fr-field fr-field-inline"><span>Class</span><select value={classId} onChange={(e) => setClassId(e.target.value)}>{data.classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code}){c.year ? ` · ${c.year}` : ""}</option>)}</select></label>
         <label className="fr-field fr-field-inline"><span>Date</span><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
         <div className="fr-attendance-summary">{ATT_STATES.filter((s) => s !== "unmarked").map((s) => (<span key={s} className="fr-att-count"><i style={{ background: ATT_COLOR[s] }} />{counts[s]} {ATT_LABEL[s]}</span>))}</div>
       </div>
@@ -958,7 +968,7 @@ function GradebookView({ data, persist }) {
   return (
     <div>
       <SectionHead eyebrow="Marks" title="Gradebook" />
-      <label className="fr-field fr-field-inline" style={{ marginBottom: 16 }}><span>Class</span><select value={classId} onChange={(e) => setClassId(e.target.value)}>{data.classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}</select></label>
+      <label className="fr-field fr-field-inline" style={{ marginBottom: 16 }}><span>Class</span><select value={classId} onChange={(e) => setClassId(e.target.value)}>{data.classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code}){c.year ? ` · ${c.year}` : ""}</option>)}</select></label>
       <form className="fr-toolbar" onSubmit={addAssignment}>
         <label className="fr-field fr-field-inline"><span>Assignment</span><input value={newAssignment.name} onChange={(e) => setNewAssignment({ ...newAssignment, name: e.target.value })} placeholder="Midterm essay" /></label>
         <label className="fr-field fr-field-inline"><span>Out of</span><input type="number" min="1" style={{ width: 80 }} value={newAssignment.maxScore} onChange={(e) => setNewAssignment({ ...newAssignment, maxScore: e.target.value })} /></label>
@@ -1000,7 +1010,7 @@ function ScheduleView({ data }) {
           <div key={d} className={`fr-schedule-col ${d === today ? "fr-schedule-today" : ""}`}>
             <div className="fr-schedule-day">{DAY_FULL[d]}</div>
             {byDay[d].length === 0 && <div className="fr-empty fr-empty-small">No classes</div>}
-            {byDay[d].map((c) => (<div className="fr-schedule-item" key={c.id + d}><div className="fr-schedule-time">{c.time}</div><div className="fr-schedule-name">{c.name}</div><div className="fr-schedule-room">{c.room || "Room TBD"}</div></div>))}
+            {byDay[d].map((c) => (<div className="fr-schedule-item" key={c.id + d}><div className="fr-schedule-time">{c.time}</div><div className="fr-schedule-name">{c.name}{c.year && <span className="fr-schedule-year"> · {c.year}</span>}</div><div className="fr-schedule-room">{c.room || "Room TBD"}</div></div>))}
           </div>
         ))}
       </div>
@@ -1136,7 +1146,9 @@ function SLStyles() {
       .fr-field input, .fr-field select, textarea { font-family: inherit; border: 1px solid var(--rule); background: #fff; padding: 8px 10px; font-size: 13.5px; color: var(--ink); border-radius: 5px; }
       .fr-field-inline { flex-direction: row; align-items: center; gap: 8px; }
       .fr-field-inline span { white-space: nowrap; }
-      .fr-form-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr 0.8fr; gap: 12px; align-items: end; }
+      .fr-form-grid { display: grid; grid-template-columns: 1.3fr 0.9fr 1fr 1fr 0.8fr; gap: 12px; align-items: end; }
+      .fr-edit-form { padding: 2px 0; }
+      .fr-edit-actions { display: flex; gap: 10px; margin-top: 12px; }
       .fr-field-days { grid-column: 1 / -1; }
       .fr-form-submit { grid-column: 1 / -1; justify-self: start; }
       .fr-day-picker { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -1185,6 +1197,7 @@ function SLStyles() {
       .fr-schedule-item { border-top: 1px dashed var(--rule); padding-top: 6px; margin-top: 6px; }
       .fr-schedule-time { font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; color: var(--brass); }
       .fr-schedule-name { font-size: 11.5px; font-weight: 600; margin-top: 1px; }
+      .fr-schedule-year { font-weight: 400; color: var(--ink-soft); }
       .fr-schedule-room { font-size: 10.5px; color: var(--ink-soft); }
       .fr-task-row { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--rule); padding: 9px 11px; border-radius: 6px; }
       .fr-task-done { opacity: 0.55; }
