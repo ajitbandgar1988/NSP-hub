@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Hash, Send, Plus, X, Trash2, Users, Clock, MapPin, ChevronDown,
-  LayoutDashboard, BookOpen, ClipboardCheck, GraduationCap, CalendarDays,
+  LayoutDashboard, BookOpen, ClipboardCheck, CalendarDays,
   ListTodo, LogOut, AlertCircle, Check, MessageSquare, Settings, Pencil, Save, UserPlus, Download
 } from "lucide-react";
 import { supabase } from "./lib/supabaseClient";
@@ -30,6 +30,15 @@ function timeAgo(ts) {
 }
 function fmtClock(ts) { return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
 function dmKey(a, b) { return `dm:${[a, b].sort().join("|")}`; }
+
+// A class may have several weekly sessions (lectures/practicals). Older classes saved
+// before this existed only have a single top-level `time`/`days` — this derives an
+// equivalent session list from those so nothing breaks, without needing a migration.
+function getSessions(c) {
+  if (!c) return [];
+  if (c.sessions && c.sessions.length) return c.sessions;
+  return (c.days || []).map((d) => ({ id: `${c.id}-${d}`, type: "Lecture", day: d, time: c.time || "09:00", room: "" }));
+}
 
 const emptyTeacherData = () => ({ classes: [], tasks: [] });
 
@@ -311,7 +320,6 @@ function Sidebar({ profile, channels, directory, view, setView, onLogout, lastOp
     { id: "overview", label: "Home", icon: LayoutDashboard },
     { id: "classes", label: "Classes", icon: BookOpen },
     { id: "attendance", label: "Attendance", icon: ClipboardCheck },
-    { id: "evaluation", label: "Evaluation", icon: GraduationCap },
     { id: "schedule", label: "Schedule", icon: CalendarDays },
     { id: "tasks", label: "Tasks", icon: ListTodo },
   ];
@@ -667,7 +675,6 @@ function ToolPanel({ toolId, profile, data, persist, setView }) {
         {toolId === "overview" && <Overview profile={profile} data={data} setView={setView} />}
         {toolId === "classes" && <ClassesView data={data} persist={persist} />}
         {toolId === "attendance" && <AttendanceView data={data} persist={persist} />}
-        {toolId === "evaluation" && <EvaluationView data={data} persist={persist} />}
         {toolId === "schedule" && <ScheduleView data={data} />}
         {toolId === "tasks" && <TasksView data={data} persist={persist} />}
       </div>
@@ -681,7 +688,9 @@ function SectionHead({ eyebrow, title }) {
 
 function Overview({ profile, data, setView }) {
   const today = todayDayAbbr();
-  const todaysClasses = data.classes.filter((c) => c.days.includes(today)).sort((a, b) => a.time.localeCompare(b.time));
+  const todaysSessions = data.classes
+    .flatMap((c) => getSessions(c).filter((s) => s.day === today).map((s) => ({ ...s, cls: c })))
+    .sort((a, b) => a.time.localeCompare(b.time));
   const pendingTasks = data.tasks.filter((t) => !t.done).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")).slice(0, 5);
   const totalStudents = data.classes.reduce((sum, c) => sum + c.students.length, 0);
 
@@ -696,14 +705,14 @@ function Overview({ profile, data, setView }) {
       <div className="fr-columns fr-columns-2">
         <div className="fr-col">
           <h3 className="fr-subhead">On today's docket</h3>
-          {todaysClasses.length === 0 && <div className="fr-empty">No classes on the books for today.</div>}
+          {todaysSessions.length === 0 && <div className="fr-empty">No classes on the books for today.</div>}
           <div className="fr-list">
-            {todaysClasses.map((c) => (
-              <div className="fr-row" key={c.id}>
-                <div className="fr-row-time"><Clock size={13} /> {c.time}</div>
+            {todaysSessions.map((s) => (
+              <div className="fr-row" key={s.id}>
+                <div className="fr-row-time"><Clock size={13} /> {s.time}</div>
                 <div className="fr-row-main">
-                  <div className="fr-row-title">{c.name} <span className="fr-tag">{c.code}</span>{c.year && <span className="fr-tag">{c.year}</span>}</div>
-                  <div className="fr-row-sub"><MapPin size={12} /> {c.room || "Room TBD"} · {c.students.length} students</div>
+                  <div className="fr-row-title">{s.cls.name} <span className="fr-tag">{s.cls.code}</span><span className={`fr-tag ${s.type === "Practical" ? "fr-tag-practical" : "fr-tag-lecture"}`}>{s.type}</span></div>
+                  <div className="fr-row-sub"><MapPin size={12} /> {s.room || s.cls.room || "Room TBD"} · {s.cls.students.length} students</div>
                 </div>
               </div>
             ))}
@@ -727,7 +736,7 @@ function Overview({ profile, data, setView }) {
 }
 
 function ClassesView({ data, persist }) {
-  const [form, setForm] = useState({ name: "", code: "", year: YEARS[0], room: "", time: "09:00", days: [] });
+  const [form, setForm] = useState({ name: "", code: "", year: YEARS[0], room: "" });
   const [studentDraft, setStudentDraft] = useState({});
   const [expanded, setExpanded] = useState(null);
   const [bulkOpen, setBulkOpen] = useState({});
@@ -735,25 +744,20 @@ function ClassesView({ data, persist }) {
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState(null);
 
-  function toggleDay(d) { setForm((f) => ({ ...f, days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d] })); }
-  function toggleEditDay(d) { setEditForm((f) => ({ ...f, days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d] })); }
-
   function startEdit(c) {
     setEditingId(c.id);
-    setEditForm({ name: c.name, code: c.code === "—" ? "" : c.code, year: c.year || YEARS[0], room: c.room || "", time: c.time, days: c.days });
+    setEditForm({ name: c.name, code: c.code === "—" ? "" : c.code, year: c.year || YEARS[0], room: c.room || "" });
     setExpanded(c.id);
   }
   function cancelEdit() { setEditingId(null); setEditForm(null); }
   function saveEdit(classId) {
-    if (!editForm.name.trim() || editForm.days.length === 0) return;
+    if (!editForm.name.trim()) return;
     const nextClasses = data.classes.map((c) => c.id === classId ? {
       ...c,
       name: editForm.name.trim(),
       code: editForm.code.trim() || "—",
       year: editForm.year,
       room: editForm.room.trim(),
-      time: editForm.time,
-      days: editForm.days,
     } : c);
     persist({ ...data, classes: nextClasses });
     cancelEdit();
@@ -761,10 +765,11 @@ function ClassesView({ data, persist }) {
 
   function addClass(e) {
     e.preventDefault();
-    if (!form.name.trim() || form.days.length === 0) return;
-    const newClass = { id: uid(), name: form.name.trim(), code: form.code.trim() || "—", year: form.year, room: form.room.trim(), time: form.time, days: form.days, students: [], attendance: {}, assignments: [] };
+    if (!form.name.trim()) return;
+    const newClass = { id: uid(), name: form.name.trim(), code: form.code.trim() || "—", year: form.year, room: form.room.trim(), sessions: [], students: [], attendance: {} };
     persist({ ...data, classes: [...data.classes, newClass] });
-    setForm({ name: "", code: "", year: YEARS[0], room: "", time: "09:00", days: [] });
+    setForm({ name: "", code: "", year: YEARS[0], room: "" });
+    setExpanded(newClass.id);
   }
   function removeClass(id) { persist({ ...data, classes: data.classes.filter((c) => c.id !== id) }); }
   function addStudent(classId) {
@@ -796,6 +801,24 @@ function ClassesView({ data, persist }) {
     setBulkOpen((o) => ({ ...o, [classId]: false }));
   }
 
+  function addSession(classId, type) {
+    const cls = data.classes.find((c) => c.id === classId);
+    const nextSessions = [...getSessions(cls), { id: uid(), type, day: "Mon", time: "09:00", room: "" }];
+    const nextClasses = data.classes.map((c) => c.id === classId ? { ...c, sessions: nextSessions } : c);
+    persist({ ...data, classes: nextClasses });
+  }
+  function updateSession(classId, sessionId, patch) {
+    const cls = data.classes.find((c) => c.id === classId);
+    const nextSessions = getSessions(cls).map((s) => s.id === sessionId ? { ...s, ...patch } : s);
+    const nextClasses = data.classes.map((c) => c.id === classId ? { ...c, sessions: nextSessions } : c);
+    persist({ ...data, classes: nextClasses });
+  }
+  function removeSession(classId, sessionId) {
+    const cls = data.classes.find((c) => c.id === classId);
+    const nextSessions = getSessions(cls).filter((s) => s.id !== sessionId);
+    const nextClasses = data.classes.map((c) => c.id === classId ? { ...c, sessions: nextSessions } : c);
+    persist({ ...data, classes: nextClasses });
+  }
 
   return (
     <div>
@@ -809,16 +832,14 @@ function ClassesView({ data, persist }) {
           </select>
         </label>
         <label className="fr-field"><span>Room</span><input value={form.room} onChange={(e) => setForm({ ...form, room: e.target.value })} placeholder="Block B, 214" /></label>
-        <label className="fr-field"><span>Time</span><input type="time" value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} /></label>
-        <div className="fr-field fr-field-days">
-          <span>Meets on</span>
-          <div className="fr-day-picker">{DAYS.map((d) => (<button type="button" key={d} className={`fr-day-pill ${form.days.includes(d) ? "fr-day-pill-active" : ""}`} onClick={() => toggleDay(d)}>{d}</button>))}</div>
-        </div>
         <button type="submit" className="fr-btn fr-btn-primary fr-form-submit"><Plus size={15} /> Add class</button>
       </form>
-      <div className="fr-list" style={{ marginTop: 20 }}>
+      <p className="fr-hint" style={{ marginTop: -12, marginBottom: 16 }}>Add lecture and practical sessions once the class is created — expand it below.</p>
+      <div className="fr-list">
         {data.classes.length === 0 && <div className="fr-empty">No classes recorded yet.</div>}
-        {data.classes.map((c) => (
+        {data.classes.map((c) => {
+          const sessions = getSessions(c);
+          return (
           <div className="fr-card" key={c.id}>
             {editingId === c.id ? (
               <div className="fr-edit-form">
@@ -831,11 +852,6 @@ function ClassesView({ data, persist }) {
                     </select>
                   </label>
                   <label className="fr-field"><span>Room</span><input value={editForm.room} onChange={(e) => setEditForm({ ...editForm, room: e.target.value })} /></label>
-                  <label className="fr-field"><span>Time</span><input type="time" value={editForm.time} onChange={(e) => setEditForm({ ...editForm, time: e.target.value })} /></label>
-                  <div className="fr-field fr-field-days">
-                    <span>Meets on</span>
-                    <div className="fr-day-picker">{DAYS.map((d) => (<button type="button" key={d} className={`fr-day-pill ${editForm.days.includes(d) ? "fr-day-pill-active" : ""}`} onClick={() => toggleEditDay(d)}>{d}</button>))}</div>
-                  </div>
                 </div>
                 <div className="fr-edit-actions">
                   <button className="fr-btn fr-btn-primary" onClick={() => saveEdit(c.id)}><Save size={14} /> Save changes</button>
@@ -846,7 +862,10 @@ function ClassesView({ data, persist }) {
             <div className="fr-class-head" onClick={() => setExpanded(expanded === c.id ? null : c.id)}>
               <div>
                 <div className="fr-row-title">{c.name} <span className="fr-tag">{c.code}</span>{c.year && <span className="fr-tag">{c.year}</span>}</div>
-                <div className="fr-row-sub"><Clock size={12} /> {c.time} · {c.days.join(", ")} {c.room && <>· <MapPin size={12} style={{ marginLeft: 4 }} /> {c.room}</>}</div>
+                <div className="fr-row-sub">
+                  {sessions.length === 0 ? "No sessions yet" : sessions.map((s) => `${s.day} ${s.type === "Practical" ? "P" : "L"} ${s.time}`).join(" · ")}
+                  {c.room && <>· <MapPin size={12} style={{ marginLeft: 4 }} /> {c.room}</>}
+                </div>
               </div>
               <div className="fr-class-head-right">
                 <span className="fr-tag"><Users size={12} /> {c.students.length}</span>
@@ -858,7 +877,29 @@ function ClassesView({ data, persist }) {
             )}
             {expanded === c.id && editingId !== c.id && (
               <div className="fr-class-body">
-                <div className="fr-student-add">
+                <div className="fr-sessions-head">
+                  <span className="fr-subhead" style={{ margin: 0 }}>Lectures &amp; practicals</span>
+                  <div className="fr-sessions-add-btns">
+                    <button className="fr-btn fr-btn-ghost" onClick={() => addSession(c.id, "Lecture")}><Plus size={13} /> Lecture</button>
+                    <button className="fr-btn fr-btn-ghost" onClick={() => addSession(c.id, "Practical")}><Plus size={13} /> Practical</button>
+                  </div>
+                </div>
+                <div className="fr-sessions-list">
+                  {sessions.length === 0 && <div className="fr-empty">No sessions yet — add a lecture or practical above.</div>}
+                  {sessions.map((s) => (
+                    <div className="fr-session-row" key={s.id}>
+                      <span className={`fr-session-type-tag ${s.type === "Practical" ? "fr-session-type-practical" : "fr-session-type-lecture"}`}>{s.type}</span>
+                      <select value={s.day} onChange={(e) => updateSession(c.id, s.id, { day: e.target.value })}>
+                        {DAYS.map((d) => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                      <input type="time" value={s.time} onChange={(e) => updateSession(c.id, s.id, { time: e.target.value })} />
+                      <input className="fr-session-room-input" placeholder="Room (optional)" value={s.room || ""} onChange={(e) => updateSession(c.id, s.id, { room: e.target.value })} />
+                      <button className="fr-icon-btn" onClick={() => removeSession(c.id, s.id)}><Trash2 size={13} /></button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="fr-student-add" style={{ marginTop: 16 }}>
                   <input placeholder="Add a student by name" value={studentDraft[c.id] || ""} onChange={(e) => setStudentDraft((d) => ({ ...d, [c.id]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && addStudent(c.id)} />
                   <button className="fr-btn fr-btn-ghost" onClick={() => addStudent(c.id)}><Plus size={14} /> Add</button>
                   <button className="fr-btn fr-btn-ghost" onClick={() => setBulkOpen((o) => ({ ...o, [c.id]: !o[c.id] }))}><UserPlus size={14} /> Bulk add</button>
@@ -886,12 +927,12 @@ function ClassesView({ data, persist }) {
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
 }
-
 function AttendanceView({ data, persist }) {
   const [classId, setClassId] = useState(data.classes[0]?.id || "");
   const [date, setDate] = useState(todayISO());
@@ -936,107 +977,57 @@ function AttendanceView({ data, persist }) {
   );
 }
 
-const EVAL_PRESETS = ["Practice Test 1", "Practice Test 2", "Class Test 1", "Class Test 2", "Microproject", "Self Learning Assessment"];
-
-function EvaluationView({ data, persist }) {
-  const [classId, setClassId] = useState(data.classes[0]?.id || "");
-  const [newAssignment, setNewAssignment] = useState({ name: "", maxScore: 100 });
-  const [manualOpen, setManualOpen] = useState(false);
-  useEffect(() => { if (!classId && data.classes.length) setClassId(data.classes[0].id); }, [data.classes, classId]);
-  const cls = data.classes.find((c) => c.id === classId);
-
-  function addAssignmentNamed(name, maxScore) {
-    if (!name.trim() || !cls) return;
-    if (cls.assignments.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())) return;
-    const a = { id: uid(), name: name.trim(), maxScore: Number(maxScore) || 100, scores: {} };
-    const nextClasses = data.classes.map((c) => c.id === classId ? { ...c, assignments: [...c.assignments, a] } : c);
-    persist({ ...data, classes: nextClasses });
-  }
-  function addAssignment(e) {
-    e.preventDefault();
-    addAssignmentNamed(newAssignment.name, newAssignment.maxScore);
-    setNewAssignment({ name: "", maxScore: 100 });
-    setManualOpen(false);
-  }
-  function removeAssignment(assignmentId) {
-    const nextClasses = data.classes.map((c) => c.id === classId ? { ...c, assignments: c.assignments.filter((a) => a.id !== assignmentId) } : c);
-    persist({ ...data, classes: nextClasses });
-  }
-  function setScore(assignmentId, studentId, value) {
-    const nextClasses = data.classes.map((c) => {
-      if (c.id !== classId) return c;
-      const assignments = c.assignments.map((a) => a.id === assignmentId ? { ...a, scores: { ...a.scores, [studentId]: value === "" ? null : Number(value) } } : a);
-      return { ...c, assignments };
-    });
-    persist({ ...data, classes: nextClasses });
-  }
-
-  if (data.classes.length === 0) return (<div><SectionHead eyebrow="Marks" title="Evaluation" /><div className="fr-empty">Add a class first to start recording evaluations.</div></div>);
-
-  return (
-    <div>
-      <SectionHead eyebrow="Marks" title="Evaluation" />
-      <label className="fr-field fr-field-inline" style={{ marginBottom: 16 }}><span>Class</span><select value={classId} onChange={(e) => setClassId(e.target.value)}>{data.classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code}){c.year ? ` · ${c.year}` : ""}</option>)}</select></label>
-
-      <div className="fr-preset-row">
-        {EVAL_PRESETS.map((p) => {
-          const already = cls?.assignments.some((a) => a.name.toLowerCase() === p.toLowerCase());
-          return (
-            <button key={p} type="button" className="fr-preset-chip" disabled={already} onClick={() => addAssignmentNamed(p, 100)}>
-              <Plus size={12} /> {p}{already ? " ✓" : ""}
-            </button>
-          );
-        })}
-        <button type="button" className="fr-preset-chip fr-preset-chip-manual" onClick={() => setManualOpen((o) => !o)}>
-          <Pencil size={12} /> Manual
-        </button>
-      </div>
-
-      {manualOpen && (
-        <form className="fr-toolbar" onSubmit={addAssignment}>
-          <label className="fr-field fr-field-inline"><span>Assignment</span><input value={newAssignment.name} onChange={(e) => setNewAssignment({ ...newAssignment, name: e.target.value })} placeholder="Midterm essay" /></label>
-          <label className="fr-field fr-field-inline"><span>Out of</span><input type="number" min="1" style={{ width: 80 }} value={newAssignment.maxScore} onChange={(e) => setNewAssignment({ ...newAssignment, maxScore: e.target.value })} /></label>
-          <button type="submit" className="fr-btn fr-btn-primary"><Plus size={15} /> Add column</button>
-        </form>
-      )}
-
-      {cls && cls.students.length === 0 && <div className="fr-empty">No students in this class yet.</div>}
-      {cls && cls.students.length > 0 && cls.assignments.length === 0 && <div className="fr-empty">No evaluations yet — pick one above.</div>}
-      {cls && cls.students.length > 0 && cls.assignments.length > 0 && (
-        <div className="fr-table-wrap">
-          <table className="fr-table">
-            <thead><tr><th>Student</th>{cls.assignments.map((a) => (<th key={a.id}><div className="fr-th-assignment"><span>{a.name}<br /><small>/{a.maxScore}</small></span><button className="fr-icon-btn" onClick={() => removeAssignment(a.id)}><Trash2 size={12} /></button></div></th>))}<th>Average</th></tr></thead>
-            <tbody>
-              {cls.students.map((s) => {
-                const pct = cls.assignments.reduce((acc, a) => { const v = a.scores[s.id]; if (v === null || v === undefined) return acc; acc.sum += v / a.maxScore; acc.n += 1; return acc; }, { sum: 0, n: 0 });
-                const avg = pct.n ? Math.round((pct.sum / pct.n) * 1000) / 10 : null;
-                return (<tr key={s.id}><td>{s.name}</td>{cls.assignments.map((a) => (<td key={a.id}><input className="fr-score-input" type="number" min="0" max={a.maxScore} value={a.scores[s.id] ?? ""} onChange={(e) => setScore(a.id, s.id, e.target.value)} /></td>))}<td className="fr-avg-cell">{avg === null ? "—" : `${avg}%`}</td></tr>);
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function ScheduleView({ data }) {
   const byDay = useMemo(() => {
     const map = {}; DAYS.forEach((d) => (map[d] = []));
-    data.classes.forEach((c) => c.days.forEach((d) => map[d]?.push(c)));
+    data.classes.forEach((c) => getSessions(c).forEach((s) => map[s.day]?.push({ ...s, cls: c })));
     Object.keys(map).forEach((d) => map[d].sort((a, b) => a.time.localeCompare(b.time)));
     return map;
   }, [data.classes]);
   const today = todayDayAbbr();
+
+  const upcomingTasks = useMemo(() => {
+    return data.tasks
+      .filter((t) => !t.done && t.due)
+      .sort((a, b) => a.due.localeCompare(b.due));
+  }, [data.tasks]);
+
+  function formatDue(dateStr) {
+    const d = new Date(dateStr + "T00:00:00");
+    const dayName = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()];
+    return `${dayName}, ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+  }
+
   return (
     <div>
       <SectionHead eyebrow="Weekly agenda" title="Schedule" />
+
+      {upcomingTasks.length > 0 && (
+        <div className="fr-upcoming-tasks">
+          <h3 className="fr-subhead">Upcoming tasks</h3>
+          <div className="fr-list">
+            {upcomingTasks.map((t) => (
+              <div className="fr-row" key={t.id}>
+                <div className="fr-row-time">{formatDue(t.due)}</div>
+                <div className="fr-row-main"><div className="fr-row-title">{t.text}</div></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="fr-schedule-grid">
         {DAYS.map((d) => (
           <div key={d} className={`fr-schedule-col ${d === today ? "fr-schedule-today" : ""}`}>
             <div className="fr-schedule-day">{DAY_FULL[d]}</div>
             {byDay[d].length === 0 && <div className="fr-empty fr-empty-small">No classes</div>}
-            {byDay[d].map((c) => (<div className="fr-schedule-item" key={c.id + d}><div className="fr-schedule-time">{c.time}</div><div className="fr-schedule-name">{c.name}{c.year && <span className="fr-schedule-year"> · {c.year}</span>}</div><div className="fr-schedule-room">{c.room || "Room TBD"}</div></div>))}
+            {byDay[d].map((s) => (
+              <div className="fr-schedule-item" key={s.id}>
+                <div className="fr-schedule-time">{s.time} <span className={`fr-tag ${s.type === "Practical" ? "fr-tag-practical" : "fr-tag-lecture"}`}>{s.type}</span></div>
+                <div className="fr-schedule-name">{s.cls.name}{s.cls.year && <span className="fr-schedule-year"> · {s.cls.year}</span>}</div>
+                <div className="fr-schedule-room">{s.room || s.cls.room || "Room TBD"}</div>
+              </div>
+            ))}
           </div>
         ))}
       </div>
@@ -1287,6 +1278,19 @@ function SLStyles() {
       .fr-preset-chip:hover:not(:disabled) { border-color: var(--green); color: var(--green); }
       .fr-preset-chip:disabled { opacity: 0.55; cursor: default; }
       .fr-preset-chip-manual { background: #F1EEE4; border-style: dashed; }
+
+      .fr-sessions-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+      .fr-sessions-add-btns { display: flex; gap: 8px; }
+      .fr-sessions-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+      .fr-session-row { display: flex; align-items: center; gap: 8px; background: #FBFAF7; border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; }
+      .fr-session-row select, .fr-session-row input[type="time"] { border: 1px solid var(--rule); border-radius: 4px; padding: 5px 6px; font-size: 12px; font-family: inherit; }
+      .fr-session-room-input { flex: 1; min-width: 0; border: 1px solid var(--rule); border-radius: 4px; padding: 5px 8px; font-size: 12px; font-family: inherit; }
+      .fr-session-type-tag { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; padding: 3px 7px; border-radius: 4px; white-space: nowrap; }
+      .fr-session-type-lecture { background: #E3EEE9; color: var(--green); }
+      .fr-session-type-practical { background: #F5E9D6; color: var(--brass); }
+      .fr-tag-lecture { background: #E3EEE9; color: var(--green); }
+      .fr-tag-practical { background: #F5E9D6; color: var(--brass); }
+      .fr-upcoming-tasks { margin-bottom: 22px; }
 
       @media (max-width: 860px) { .sl-app { flex-direction: column; } .sl-sidebar { width: 100%; min-height: auto; max-height: 40vh; } .fr-columns { grid-template-columns: 1fr; } .fr-form-grid { grid-template-columns: 1fr 1fr; } .fr-schedule-grid { grid-template-columns: repeat(2, 1fr); } }
     `}</style>
