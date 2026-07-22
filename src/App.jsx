@@ -311,7 +311,7 @@ function Sidebar({ profile, channels, directory, view, setView, onLogout, lastOp
     { id: "overview", label: "Home", icon: LayoutDashboard },
     { id: "classes", label: "Classes", icon: BookOpen },
     { id: "attendance", label: "Attendance", icon: ClipboardCheck },
-    { id: "gradebook", label: "Gradebook", icon: GraduationCap },
+    { id: "evaluation", label: "Evaluation", icon: GraduationCap },
     { id: "schedule", label: "Schedule", icon: CalendarDays },
     { id: "tasks", label: "Tasks", icon: ListTodo },
   ];
@@ -667,7 +667,7 @@ function ToolPanel({ toolId, profile, data, persist, setView }) {
         {toolId === "overview" && <Overview profile={profile} data={data} setView={setView} />}
         {toolId === "classes" && <ClassesView data={data} persist={persist} />}
         {toolId === "attendance" && <AttendanceView data={data} persist={persist} />}
-        {toolId === "gradebook" && <GradebookView data={data} persist={persist} />}
+        {toolId === "evaluation" && <EvaluationView data={data} persist={persist} />}
         {toolId === "schedule" && <ScheduleView data={data} />}
         {toolId === "tasks" && <TasksView data={data} persist={persist} />}
       </div>
@@ -936,19 +936,27 @@ function AttendanceView({ data, persist }) {
   );
 }
 
-function GradebookView({ data, persist }) {
+const EVAL_PRESETS = ["Practice Test 1", "Practice Test 2", "Class Test 1", "Class Test 2", "Microproject", "Self Learning Assessment"];
+
+function EvaluationView({ data, persist }) {
   const [classId, setClassId] = useState(data.classes[0]?.id || "");
   const [newAssignment, setNewAssignment] = useState({ name: "", maxScore: 100 });
+  const [manualOpen, setManualOpen] = useState(false);
   useEffect(() => { if (!classId && data.classes.length) setClassId(data.classes[0].id); }, [data.classes, classId]);
   const cls = data.classes.find((c) => c.id === classId);
 
-  function addAssignment(e) {
-    e.preventDefault();
-    if (!newAssignment.name.trim() || !cls) return;
-    const a = { id: uid(), name: newAssignment.name.trim(), maxScore: Number(newAssignment.maxScore) || 100, scores: {} };
+  function addAssignmentNamed(name, maxScore) {
+    if (!name.trim() || !cls) return;
+    if (cls.assignments.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())) return;
+    const a = { id: uid(), name: name.trim(), maxScore: Number(maxScore) || 100, scores: {} };
     const nextClasses = data.classes.map((c) => c.id === classId ? { ...c, assignments: [...c.assignments, a] } : c);
     persist({ ...data, classes: nextClasses });
+  }
+  function addAssignment(e) {
+    e.preventDefault();
+    addAssignmentNamed(newAssignment.name, newAssignment.maxScore);
     setNewAssignment({ name: "", maxScore: 100 });
+    setManualOpen(false);
   }
   function removeAssignment(assignmentId) {
     const nextClasses = data.classes.map((c) => c.id === classId ? { ...c, assignments: c.assignments.filter((a) => a.id !== assignmentId) } : c);
@@ -963,19 +971,37 @@ function GradebookView({ data, persist }) {
     persist({ ...data, classes: nextClasses });
   }
 
-  if (data.classes.length === 0) return (<div><SectionHead eyebrow="Marks" title="Gradebook" /><div className="fr-empty">Add a class first to start recording grades.</div></div>);
+  if (data.classes.length === 0) return (<div><SectionHead eyebrow="Marks" title="Evaluation" /><div className="fr-empty">Add a class first to start recording evaluations.</div></div>);
 
   return (
     <div>
-      <SectionHead eyebrow="Marks" title="Gradebook" />
+      <SectionHead eyebrow="Marks" title="Evaluation" />
       <label className="fr-field fr-field-inline" style={{ marginBottom: 16 }}><span>Class</span><select value={classId} onChange={(e) => setClassId(e.target.value)}>{data.classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code}){c.year ? ` · ${c.year}` : ""}</option>)}</select></label>
-      <form className="fr-toolbar" onSubmit={addAssignment}>
-        <label className="fr-field fr-field-inline"><span>Assignment</span><input value={newAssignment.name} onChange={(e) => setNewAssignment({ ...newAssignment, name: e.target.value })} placeholder="Midterm essay" /></label>
-        <label className="fr-field fr-field-inline"><span>Out of</span><input type="number" min="1" style={{ width: 80 }} value={newAssignment.maxScore} onChange={(e) => setNewAssignment({ ...newAssignment, maxScore: e.target.value })} /></label>
-        <button type="submit" className="fr-btn fr-btn-primary"><Plus size={15} /> Add column</button>
-      </form>
+
+      <div className="fr-preset-row">
+        {EVAL_PRESETS.map((p) => {
+          const already = cls?.assignments.some((a) => a.name.toLowerCase() === p.toLowerCase());
+          return (
+            <button key={p} type="button" className="fr-preset-chip" disabled={already} onClick={() => addAssignmentNamed(p, 100)}>
+              <Plus size={12} /> {p}{already ? " ✓" : ""}
+            </button>
+          );
+        })}
+        <button type="button" className="fr-preset-chip fr-preset-chip-manual" onClick={() => setManualOpen((o) => !o)}>
+          <Pencil size={12} /> Manual
+        </button>
+      </div>
+
+      {manualOpen && (
+        <form className="fr-toolbar" onSubmit={addAssignment}>
+          <label className="fr-field fr-field-inline"><span>Assignment</span><input value={newAssignment.name} onChange={(e) => setNewAssignment({ ...newAssignment, name: e.target.value })} placeholder="Midterm essay" /></label>
+          <label className="fr-field fr-field-inline"><span>Out of</span><input type="number" min="1" style={{ width: 80 }} value={newAssignment.maxScore} onChange={(e) => setNewAssignment({ ...newAssignment, maxScore: e.target.value })} /></label>
+          <button type="submit" className="fr-btn fr-btn-primary"><Plus size={15} /> Add column</button>
+        </form>
+      )}
+
       {cls && cls.students.length === 0 && <div className="fr-empty">No students in this class yet.</div>}
-      {cls && cls.students.length > 0 && cls.assignments.length === 0 && <div className="fr-empty">No assignments yet — add one above.</div>}
+      {cls && cls.students.length > 0 && cls.assignments.length === 0 && <div className="fr-empty">No evaluations yet — pick one above.</div>}
       {cls && cls.students.length > 0 && cls.assignments.length > 0 && (
         <div className="fr-table-wrap">
           <table className="fr-table">
@@ -1255,6 +1281,12 @@ function SLStyles() {
       .fr-bulk-add { border: 1px dashed var(--rule); border-radius: 6px; padding: 10px; margin-bottom: 12px; background: #FBFAF7; }
       .fr-bulk-add textarea { width: 100%; border: 1px solid var(--rule); border-radius: 5px; padding: 8px 10px; font-size: 12.5px; font-family: inherit; resize: vertical; }
       .fr-bulk-add-row { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+
+      .fr-preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+      .fr-preset-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--rule); background: #fff; color: var(--ink); font-size: 12px; font-weight: 500; padding: 7px 11px; border-radius: 20px; cursor: pointer; font-family: inherit; }
+      .fr-preset-chip:hover:not(:disabled) { border-color: var(--green); color: var(--green); }
+      .fr-preset-chip:disabled { opacity: 0.55; cursor: default; }
+      .fr-preset-chip-manual { background: #F1EEE4; border-style: dashed; }
 
       @media (max-width: 860px) { .sl-app { flex-direction: column; } .sl-sidebar { width: 100%; min-height: auto; max-height: 40vh; } .fr-columns { grid-template-columns: 1fr; } .fr-form-grid { grid-template-columns: 1fr 1fr; } .fr-schedule-grid { grid-template-columns: repeat(2, 1fr); } }
     `}</style>
